@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Stope-watch</title>
+  <style>
+    :root{
+      --watch-size: 300px; /* change for a larger/smaller watch */
+      --ring-gap: 18px;    /* distance between watch and outer ring */
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      min-height:100vh;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background: linear-gradient(135deg, #6b1d45, #d33a2b 50%, #f48c34);
+      font-family: "Segoe UI", Roboto, Arial, sans-serif;
+      color:#fff;
+      padding:24px;
+    }
+
+    .app {
+      width:100%;
+      max-width:520px;
+      display:flex;
+      align-items:center;
+      flex-direction:column;
+      gap:18px;
+    }
+
+    /* WATCH */
+    .watch {
+      --size: var(--watch-size);
+      width:var(--size);
+      height:var(--size);
+      border-radius:50%;
+      position:relative;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background: radial-gradient(circle at 35% 30%, #161616 0%, #0b0b0b 65%);
+      box-shadow:
+        0 18px 40px rgba(0,0,0,0.45),
+        inset 0 10px 30px rgba(255,255,255,0.01);
+      overflow:visible; /* allow ring to show */
+    }
+
+    /* centered outer ring (fixed alignment) */
+    .watch::before{
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: calc(var(--size) + var(--ring-gap));
+      height: calc(var(--size) + var(--ring-gap));
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      border: 6px solid rgba(255,255,255,0.18);
+      box-shadow: 0 10px 25px rgba(0,0,0,0.25), inset 0 6px 14px rgba(255,255,255,0.02);
+      pointer-events:none;
+    }
+
+    #display {
+      font-size: clamp(20px, 3.6vw, 34px);
+      letter-spacing:1px;
+      font-weight:700;
+      color: #00ffd6;
+      text-shadow: 0 6px 20px rgba(0,255,200,0.18);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(0,0,0,0.25);
+    }
+
+    /* CONTROLS */
+    .controls {
+      display:flex;
+      gap:12px;
+      flex-wrap:wrap;
+      justify-content:center;
+    }
+    button{
+      appearance:none;
+      border:none;
+      padding:10px 18px;
+      border-radius:999px;
+      font-weight:700;
+      cursor:pointer;
+      box-shadow: 0 8px 18px rgba(0,0,0,0.3);
+      transition: transform .18s ease, box-shadow .18s ease, opacity .18s ease;
+      color: #fff;
+    }
+    button:active{ transform: translateY(2px) }
+    button:disabled{ opacity: .55; cursor:not-allowed; transform:none }
+
+    #startBtn{ background: linear-gradient(180deg,#28a745,#1f7f3d) }
+    #stopBtn { background: linear-gradient(180deg,#e04d5b,#c03a43) }
+    #lapBtn  { background: linear-gradient(180deg,#ffb74d,#ff9800) }
+    #resetBtn{ background: linear-gradient(180deg,#2f80ed,#1565c0) }
+
+    /* LAPS: vertical, sequential (top -> down) */
+    .laps {
+      width: min(380px, 92%);
+      display:flex;
+      flex-direction:column;
+      gap:8px;
+      align-items:center;
+      margin-top:6px;
+    }
+    .lap {
+      width:100%;
+      background: rgba(0,0,0,0.35);
+      padding:8px 12px;
+      border-radius:10px;
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      color: #fff;
+      font-weight:600;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.25);
+    }
+    .lap .num { opacity:.9; }
+    .lap .time { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    /* small screens */
+    @media (max-width:420px){
+      :root{ --watch-size: 230px; --ring-gap: 14px; }
+      .controls button{ padding:10px 14px; font-size:14px }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="watch" role="img" aria-label="stopwatch">
+      <div id="display">00:00:00.00</div>
+    </div>
+
+    <div class="controls" role="group" aria-label="controls">
+      <button id="startBtn">Start</button>
+      <button id="stopBtn">Stop</button>
+      <button id="lapBtn">Lap</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+
+    <div class="laps" id="laps" aria-live="polite"></div>
+  </div>
+
+  <script>
+    // Timer variables
+    let startTime = 0;
+    let elapsed = 0;
+    let tInterval = null;
+    let running = false;
+    let lapCount = 0;
+    const MAX_LAPS = 5;
+
+    // Elements
+    const display = document.getElementById('display');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn  = document.getElementById('stopBtn');
+    const lapBtn   = document.getElementById('lapBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const lapsDiv  = document.getElementById('laps');
+
+    function formatTime(ms){
+      // returns HH:MM:SS.CS (centiseconds)
+      const totalSeconds = Math.floor(ms / 1000);
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const seconds = totalSeconds % 60;
+      const centis = Math.floor((ms % 1000) / 10); // two digits
+      const h = hours.toString().padStart(2,'0');
+      const m = minutes.toString().padStart(2,'0');
+      const s = seconds.toString().padStart(2,'0');
+      const c = centis.toString().padStart(2,'0');
+      return `${h}:${m}:${s}.${c}`;
+    }
+
+    function updateDisplay(){
+      const now = Date.now();
+      const diff = now - startTime + elapsed;
+      display.textContent = formatTime(diff);
+    }
+
+    function start(){
+      if (running) return;
+      startTime = Date.now();
+      // use 50ms for smooth centiseconds update across devices
+      tInterval = setInterval(updateDisplay, 50);
+      running = true;
+      // immediate update so UI doesn't wait first tick
+      updateDisplay();
+    }
+
+    function stop(){
+      if (!running) return;
+      clearInterval(tInterval);
+      elapsed += Date.now() - startTime;
+      running = false;
+    }
+
+    function reset(){
+      clearInterval(tInterval);
+      startTime = 0;
+      elapsed = 0;
+      running = false;
+      lapCount = 0;
+      lapsDiv.innerHTML = '';
+      display.textContent = '00:00:00.00';
+      lapBtn.disabled = false;
+    }
+
+    function lap(){
+      if (!running) return;
+      if (lapCount >= MAX_LAPS) return;
+      lapCount++;
+      // get current elapsed
+      const now = Date.now();
+      const diff = now - startTime + elapsed;
+      const el = document.createElement('div');
+      el.className = 'lap';
+      el.innerHTML = `<div class="num">Lap ${lapCount}</div><div class="time">${formatTime(diff)}</div>`;
+      // append so they appear top -> down in chronological order
+      lapsDiv.appendChild(el);
+
+      if (lapCount >= MAX_LAPS) {
+        lapBtn.disabled = true;
+      }
+    }
+
+    // attach events
+    startBtn.addEventListener('click', start);
+    stopBtn.addEventListener('click', stop);
+    resetBtn.addEventListener('click', reset);
+    lapBtn.addEventListener('click', lap);
+
+    // keyboard friendly: Space toggles start/stop
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (running) stop(); else start();
+      }
+    });
+  </script>
+</body>
+</html>
+
